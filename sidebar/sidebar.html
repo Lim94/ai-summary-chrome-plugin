@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>步骤导航器</title>
+  <link rel="stylesheet" href="sidebar.css">
+</head>
+<body>
+  <div class="sidebar-container">
+    <!-- 头部 -->
+    <header class="header">
+      <h1 class="title">
+        <span class="icon">📋</span>
+        步骤导航
+      </h1>
+      <div class="header-actions">
+        <button id="organizeKnowledgeBtn" class="icon-btn" title="整理当前页知识到 Obsidian">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M4 4h16v16H4z"/>
+            <path d="M8 9h8M8 13h8M8 17h5"/>
+          </svg>
+        </button>
+        <button id="toggleOverviewBtn" class="icon-btn" title="显示/隐藏概览">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 3h7v7H3zM14 3h7v4h-7zM14 12h7v9h-7zM3 14h7v7H3z"/>
+          </svg>
+        </button>
+        <button id="refreshBtn" class="icon-btn" title="刷新步骤">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M23 4v6h-6M1 20v-6h6"/>
+            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/>
+          </svg>
+        </button>
+        <button id="settingsBtn" class="icon-btn" title="设置">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="search-wrapper">
+      <input type="search" id="searchInput" class="search-input" placeholder="搜索历史消息/步骤..." />
+    </div>
+
+    <div class="overview-panel collapsed" id="overviewPanel">
+    <!-- 统计信息 -->
+    <div class="stats">
+      <div class="stat-item">
+        <span class="stat-value" id="totalSteps">0</span>
+        <span class="stat-label">总步骤</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-value" id="completedSteps">0</span>
+        <span class="stat-label">已完成</span>
+      </div>
+      <div class="stat-item">
+        <span class="stat-value" id="progressPercent">0%</span>
+        <span class="stat-label">进度</span>
+      </div>
+    </div>
+
+    <!-- 进度条 -->
+    <div class="progress-bar">
+      <div class="progress-fill" id="progressFill"></div>
+    </div>
+    </div>
+
+    <!-- 步骤列表 -->
+    <div class="steps-container" id="stepsContainer">
+      <div class="empty-state" id="emptyState">
+        <div class="empty-icon">
+          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+          </svg>
+        </div>
+        <p class="empty-text">暂未检测到步骤</p>
+        <p class="empty-hint">打开一个 Chatbot 对话页面，<br>我会自动检测回复中的步骤</p>
+      </div>
+      
+      <ul class="steps-list" id="stepsList"></ul>
+    </div>
+
+    <!-- 状态指示器 -->
+    <div class="status-indicator" id="statusIndicator">
+      <span class="status-dot"></span>
+      <span class="status-text">实时监听中</span>
+    </div>
+  </div>
+
+  <!-- 设置面板 -->
+  <div class="settings-panel" id="settingsPanel">
+    <div class="settings-container">
+      <div class="settings-header">
+        <h2>设置</h2>
+        <button class="close-btn" id="closeSettingsBtn" title="关闭">×</button>
+      </div>
+      <div class="settings-content">
+        <label class="setting-item">
+          <span>自动检测步骤</span>
+          <input type="checkbox" id="autoDetect" checked>
+        </label>
+        <label class="setting-item">
+          <span>高亮持续时间 (ms)</span>
+          <input type="number" id="highlightDuration" value="2000" min="500" max="10000">
+        </label>
+        <label class="setting-item">
+          <span>主题</span>
+          <select id="themeSelect">
+            <option value="auto">跟随系统</option>
+            <option value="light">浅色</option>
+            <option value="dark">深色</option>
+          </select>
+        </label>
+        <label class="setting-item">
+          <span>启用 AI 标题总结</span>
+          <input type="checkbox" id="titleSummaryEnabled">
+        </label>
+        <label class="setting-item">
+          <span>启用内容识别（一级标题）</span>
+          <input type="checkbox" id="enableContentHeadingDetection">
+        </label>
+        <label class="setting-item">
+          <span>标题模型</span>
+          <input type="text" id="titleSummaryModel" list="titleSummaryModelOptions" value="gpt-4o-mini" placeholder="可手动输入模型名">
+          <datalist id="titleSummaryModelOptions">
+            <option value="gpt-4o-mini"></option>
+          </datalist>
+        </label>
+        <div class="setting-item test-row">
+          <button id="loadModelsBtn" class="test-btn">获取可用模型</button>
+          <span id="loadModelsResult" class="test-result">未加载</span>
+        </div>
+        <label class="setting-item">
+          <span>标题 API 地址</span>
+          <input type="text" id="titleSummaryApiUrl" value="https://api.openai.com/v1/chat/completions" placeholder="https://api.openai.com/v1/chat/completions">
+        </label>
+        <label class="setting-item">
+          <span>标题 API Key</span>
+          <input type="password" id="titleSummaryApiKey" placeholder="sk-..." autocomplete="off">
+        </label>
+        <div class="setting-item test-row">
+          <button id="testTitleSummaryBtn" class="test-btn">检测 AI 标题配置</button>
+          <span id="testTitleSummaryResult" class="test-result">未检测</span>
+        </div>
+        <label class="setting-item">
+          <span>Obsidian Vault 名称</span>
+          <input type="text" id="obsidianVault" placeholder="你的 Vault 名称">
+        </label>
+        <label class="setting-item">
+          <span>Obsidian 目录</span>
+          <input type="text" id="obsidianFolder" value="AI知识整理" placeholder="AI知识整理">
+        </label>
+        <div class="setting-item test-row">
+          <button id="runKnowledgeOrganizeBtn" class="test-btn">整理当前页知识</button>
+          <span id="knowledgeOrganizeResult" class="test-result">未执行</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="sidebar.js"></script>
+</body>
+</html>

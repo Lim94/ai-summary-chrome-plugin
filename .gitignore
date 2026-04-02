@@ -1,0 +1,6 @@
+node_modules/
+.cursor/
+.DS_Store
+*.log
+dist/
+build/

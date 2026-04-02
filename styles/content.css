@@ -1,0 +1,129 @@
+/* Content Script 注入的样式 */
+
+/* 步骤高亮 */
+.step-navigator-highlight {
+  background-color: rgba(255, 235, 59, 0.3) !important;
+  outline: 2px solid #FFC107 !important;
+  outline-offset: 2px;
+  border-radius: 4px;
+  transition: all 0.3s ease;
+  position: relative;
+}
+
+/* 高亮动画 */
+@keyframes step-highlight-pulse {
+  0% {
+    outline-color: #FFC107;
+    box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.4);
+  }
+  50% {
+    outline-color: #FF9800;
+    box-shadow: 0 0 0 10px rgba(255, 193, 7, 0);
+  }
+  100% {
+    outline-color: #FFC107;
+    box-shadow: 0 0 0 0 rgba(255, 193, 7, 0);
+  }
+}
+
+.step-navigator-highlight {
+  animation: step-highlight-pulse 1s ease-in-out;
+}
+
+/* 步骤标记指示器 */
+.step-navigator-marker {
+  position: absolute;
+  left: -35px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  background: #4a90d9;
+  color: white;
+  border-radius: 50%;
+  font-size: 14px;
+  font-weight: bold;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2);
+  z-index: 10000;
+}
+
+/* 步骤状态指示器 */
+.step-navigator-status {
+  position: absolute;
+  right: -30px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 16px;
+  z-index: 10000;
+}
+
+/* 悬停提示 */
+.step-navigator-tooltip {
+  position: absolute;
+  left: 50%;
+  bottom: 100%;
+  transform: translateX(-50%);
+  padding: 6px 12px;
+  background: #333;
+  color: white;
+  font-size: 12px;
+  border-radius: 4px;
+  white-space: nowrap;
+  opacity: 0;
+  visibility: hidden;
+  transition: all 0.2s ease;
+  z-index: 10001;
+}
+
+.step-navigator-highlight:hover .step-navigator-tooltip {
+  opacity: 1;
+  visibility: visible;
+  bottom: calc(100% + 8px);
+}
+
+.step-navigator-tooltip::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  transform: translateX(-50%);
+  border: 6px solid transparent;
+  border-top-color: #333;
+}
+
+/* 深色模式适配 */
+@media (prefers-color-scheme: dark) {
+  .step-navigator-highlight {
+    background-color: rgba(255, 193, 7, 0.2) !important;
+    outline-color: #FFA000 !important;
+  }
+  
+  .step-navigator-marker {
+    background: #5c9ce5;
+  }
+  
+  .step-navigator-tooltip {
+    background: #555;
+  }
+  
+  .step-navigator-tooltip::after {
+    border-top-color: #555;
+  }
+}
+
+/* 打印时隐藏导航元素 */
+@media print {
+  .step-navigator-highlight {
+    background-color: transparent !important;
+    outline: none !important;
+  }
+  
+  .step-navigator-marker,
+  .step-navigator-status,
+  .step-navigator-tooltip {
+    display: none !important;
+  }
+}
