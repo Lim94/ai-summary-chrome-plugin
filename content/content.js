@@ -27,7 +27,7 @@
     headingApiInFlightByPromptId: {},
     highlights: []
   };
-  const TITLE_SUMMARY_TIMEOUT_MS = 5000;
+  const TITLE_SUMMARY_TIMEOUT_MS = 30000;
 
   function isRuntimeAvailable() {
     try {

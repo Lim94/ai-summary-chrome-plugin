@@ -961,7 +961,7 @@
 
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      const timeout = setTimeout(() => controller.abort(), 30000);
 
       const response = await fetch(apiUrl, {
         method: 'POST',
@@ -1064,7 +1064,7 @@
     try {
       const modelsUrl = buildModelsEndpoint(apiUrl);
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 10000);
+      const timeout = setTimeout(() => controller.abort(), 30000);
 
       const response = await fetch(modelsUrl, {
         method: 'GET',
@@ -1468,7 +1468,7 @@
 
   async function repairJsonWithModel({ apiUrl, apiKey, model, rawText }) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    const timeout = setTimeout(() => controller.abort(), 45000);
     try {
       const response = await fetch(apiUrl, {
         method: 'POST',
