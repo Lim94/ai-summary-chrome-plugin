@@ -6,7 +6,9 @@
   "permissions": [
     "activeTab",
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "scripting",
+    "contextMenus"
   ],
   "host_permissions": [
     "https://chat.openai.com/*",

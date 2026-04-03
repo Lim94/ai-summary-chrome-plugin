@@ -24,7 +24,8 @@
       lastTextByPromptId: {},
       lastRecognizedTextByPromptId: {}
     },
-    headingApiInFlightByPromptId: {}
+    headingApiInFlightByPromptId: {},
+    highlights: []
   };
   const TITLE_SUMMARY_TIMEOUT_MS = 5000;
 
@@ -416,10 +417,20 @@
 
     }
 
+    loadHighlights();
+
     // 通知 sidebar
     if (state.prompts.length > 0) {
       notifySidebar();
     }
+  }
+
+  async function loadHighlights() {
+    try {
+      const conversationId = getConversationId();
+      const result = await chrome.storage.local.get([`highlights_${conversationId}`]);
+      state.highlights = result[`highlights_${conversationId}`] || [];
+    } catch {}
   }
 
   /**
@@ -1027,6 +1038,35 @@
         case 'GET_PAGE_KNOWLEDGE':
           sendResponse(buildPageKnowledgePayload());
           break;
+
+        case 'ADD_HIGHLIGHT':
+          if (message.text) {
+            state.highlights.push({
+              id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              text: String(message.text).trim(),
+              timestamp: new Date().toISOString(),
+              url: window.location.href
+            });
+            saveToStorage();
+          }
+          sendResponse({ success: true, count: state.highlights.length });
+          break;
+
+        case 'GET_HIGHLIGHTS':
+          sendResponse({ highlights: state.highlights });
+          break;
+
+        case 'REMOVE_HIGHLIGHT':
+          state.highlights = state.highlights.filter(h => h.id !== message.highlightId);
+          saveToStorage();
+          sendResponse({ success: true, count: state.highlights.length });
+          break;
+
+        case 'CLEAR_HIGHLIGHTS':
+          state.highlights = [];
+          saveToStorage();
+          sendResponse({ success: true });
+          break;
       }
       
       return true;
@@ -1118,7 +1158,12 @@
       promptCount: prompts.length,
       aiMessageCount: aiTexts.length,
       prompts,
-      conversationText
+      conversationText,
+      highlights: (state.highlights || []).map(h => ({
+        id: h.id,
+        text: h.text,
+        timestamp: h.timestamp
+      }))
     };
   }
 
@@ -1479,9 +1524,11 @@
       }))
     }));
 
-    chrome.storage.local.set({
-      [`prompts_${conversationId}`]: data
-    }).catch(console.error);
+    const storeData = { [`prompts_${conversationId}`]: data };
+    if (state.highlights.length > 0) {
+      storeData[`highlights_${conversationId}`] = state.highlights;
+    }
+    chrome.storage.local.set(storeData).catch(console.error);
   }
 
   // 启动

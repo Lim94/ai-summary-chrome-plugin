@@ -15,6 +15,13 @@
         步骤导航
       </h1>
       <div class="header-actions">
+        <button id="exportTitlesBtn" class="icon-btn" title="导出当前标题">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3v12"></path>
+            <path d="M7 10l5 5 5-5"></path>
+            <path d="M5 21h14"></path>
+          </svg>
+        </button>
         <button id="organizeKnowledgeBtn" class="icon-btn" title="整理当前页知识到 Obsidian">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <path d="M4 4h16v16H4z"/>
@@ -81,6 +88,19 @@
       </div>
       
       <ul class="steps-list" id="stepsList"></ul>
+    </div>
+
+    <!-- 重点记录 -->
+    <div class="highlights-panel" id="highlightsPanel" style="display:none;">
+      <div class="highlights-header">
+        <span class="highlights-title">📌 重点记录 (<span id="highlightsCount">0</span>)</span>
+        <button id="clearHighlightsBtn" class="icon-btn small" title="清空全部">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M3 6h18M8 6V4h8v2M5 6v14a2 2 0 002 2h10a2 2 0 002-2V6"/>
+          </svg>
+        </button>
+      </div>
+      <ul class="highlights-list" id="highlightsList"></ul>
     </div>
 
     <!-- 状态指示器 -->

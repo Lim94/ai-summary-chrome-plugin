@@ -1018,3 +1018,80 @@ body {
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
 }
+
+/* 重点记录面板 */
+.highlights-panel {
+  border-top: 1px solid var(--border-color);
+  padding: 8px 12px;
+}
+
+.highlights-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.highlights-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.highlights-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  max-height: 200px;
+  overflow-y: auto;
+}
+
+.highlight-item {
+  position: relative;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-left: 3px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.highlight-text {
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.highlight-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 4px;
+}
+
+.highlight-time {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.highlight-remove {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 0 4px;
+  line-height: 1;
+  border-radius: 2px;
+}
+
+.highlight-remove:hover {
+  color: var(--error);
+  background: rgba(239, 68, 68, 0.1);
+}
+
+.icon-btn.small {
+  width: 20px;
+  height: 20px;
+  padding: 2px;
+}

@@ -74,6 +74,7 @@
     loadSettings();
     requestSteps();
     setupMessageListener();
+    setupAutoRefresh();
     
     console.log('[步骤导航器 Sidebar] 初始化完成');
   }
@@ -97,9 +98,14 @@
     elements.testTitleSummaryResult = document.getElementById('testTitleSummaryResult');
     elements.loadModelsBtn = document.getElementById('loadModelsBtn');
     elements.loadModelsResult = document.getElementById('loadModelsResult');
+    elements.exportTitlesBtn = document.getElementById('exportTitlesBtn');
     elements.organizeKnowledgeBtn = document.getElementById('organizeKnowledgeBtn');
     elements.runKnowledgeOrganizeBtn = document.getElementById('runKnowledgeOrganizeBtn');
     elements.knowledgeOrganizeResult = document.getElementById('knowledgeOrganizeResult');
+    elements.highlightsPanel = document.getElementById('highlightsPanel');
+    elements.highlightsList = document.getElementById('highlightsList');
+    elements.highlightsCount = document.getElementById('highlightsCount');
+    elements.clearHighlightsBtn = document.getElementById('clearHighlightsBtn');
   }
 
   /**
@@ -185,6 +191,12 @@
       loadAvailableModels();
     });
 
+    if (elements.exportTitlesBtn) {
+      elements.exportTitlesBtn.addEventListener('click', () => {
+        exportCurrentTitles();
+      });
+    }
+
     if (elements.organizeKnowledgeBtn) {
       elements.organizeKnowledgeBtn.addEventListener('click', () => {
         runKnowledgeOrganize();
@@ -212,6 +224,16 @@
         saveSettings();
       });
     }
+
+    if (elements.clearHighlightsBtn) {
+      elements.clearHighlightsBtn.addEventListener('click', async () => {
+        try {
+          await sendToContent({ type: 'CLEAR_HIGHLIGHTS' });
+          renderHighlights([]);
+          showStatusMessage('已清空重点记录');
+        } catch {}
+      });
+    }
   }
 
   /**
@@ -228,10 +250,93 @@
           
         case 'TAB_READY':
         case 'TAB_CHANGED':
-          setTimeout(requestSteps, 300);
+          _emptyRetryCount = 0;
+          setTimeout(() => requestSteps(true), 300);
+          break;
+
+        case 'TAB_URL_CHANGED':
+          _emptyRetryCount = 0;
+          setTimeout(() => requestSteps(true), 600);
+          break;
+
+        case 'PROMPT_CAPTURED':
+          _emptyRetryCount = 0;
+          setTimeout(() => requestSteps(), 200);
+          break;
+
+        case 'HIGHLIGHT_ADDED':
+          refreshHighlights();
+          showStatusMessage('📌 已标记重点');
           break;
       }
     });
+  }
+
+  let _autoRefreshTimer = null;
+  let _lastDataHash = '';
+  let _lastTabUrl = '';
+  let _emptyRetryCount = 0;
+
+  function computeDataHash(prompts, orphanSteps) {
+    const key = JSON.stringify({
+      p: (prompts || []).map(p => ({
+        id: p.id,
+        t: p.title,
+        ts: p.titleSource,
+        sc: (p.steps || p.children || []).length,
+        hs: p.aiHeadingStatus
+      })),
+      o: (orphanSteps || []).length
+    });
+    let hash = 0;
+    for (let i = 0; i < key.length; i++) {
+      hash = ((hash << 5) - hash + key.charCodeAt(i)) | 0;
+    }
+    return String(hash);
+  }
+
+  function setupAutoRefresh() {
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        _emptyRetryCount = 0;
+        requestSteps(true);
+      }
+    });
+
+    window.addEventListener('focus', () => {
+      requestSteps(true);
+    });
+
+    _autoRefreshTimer = setInterval(() => pollForChanges(), 2000);
+  }
+
+  async function pollForChanges() {
+    if (document.hidden) return;
+    try {
+      const hasData = state.prompts.length > 0 || state.orphanSteps.length > 0;
+      const needForce = !hasData && _emptyRetryCount < 5;
+      const response = await sendToContent({
+        type: needForce ? 'REFRESH_STEPS' : 'GET_STEPS'
+      });
+      if (!response?.prompts) return;
+
+      if (needForce) _emptyRetryCount++;
+
+      const newHash = computeDataHash(response.prompts, response.orphanSteps);
+      if (newHash !== _lastDataHash) {
+        _lastDataHash = newHash;
+        updateData(response.prompts, response.orphanSteps);
+      }
+    } catch (_) {}
+  }
+
+  async function detectTabUrl() {
+    try {
+      const response = await chrome.runtime.sendMessage({ type: 'GET_CURRENT_TAB_URL' });
+      return response?.url || '';
+    } catch {
+      return '';
+    }
   }
 
   /**
@@ -245,10 +350,54 @@
       
       if (response?.prompts) {
         updateData(response.prompts, response.orphanSteps);
+        if (response.prompts.length > 0) _emptyRetryCount = 0;
       }
     } catch (error) {
       handleMessagingError(error, '请求数据');
     }
+    refreshHighlights();
+  }
+
+  async function refreshHighlights() {
+    try {
+      const response = await sendToContent({ type: 'GET_HIGHLIGHTS' });
+      renderHighlights(response?.highlights || []);
+    } catch {}
+  }
+
+  function renderHighlights(highlights) {
+    if (!elements.highlightsPanel || !elements.highlightsList) return;
+    const count = highlights.length;
+    if (elements.highlightsCount) elements.highlightsCount.textContent = count;
+
+    if (count === 0) {
+      elements.highlightsPanel.style.display = 'none';
+      return;
+    }
+    elements.highlightsPanel.style.display = '';
+
+    elements.highlightsList.innerHTML = highlights.map(h => {
+      const preview = escapeHtml(h.text.length > 120 ? h.text.slice(0, 120) + '...' : h.text);
+      const time = new Date(h.timestamp).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+      return `<li class="highlight-item" data-id="${h.id}">
+        <div class="highlight-text">${preview}</div>
+        <div class="highlight-meta">
+          <span class="highlight-time">${time}</span>
+          <button class="highlight-remove" data-id="${h.id}" title="删除">×</button>
+        </div>
+      </li>`;
+    }).join('');
+
+    elements.highlightsList.querySelectorAll('.highlight-remove').forEach(btn => {
+      btn.addEventListener('click', async (e) => {
+        e.stopPropagation();
+        const id = btn.dataset.id;
+        try {
+          await sendToContent({ type: 'REMOVE_HIGHLIGHT', highlightId: id });
+          refreshHighlights();
+        } catch {}
+      });
+    });
   }
 
   /**
@@ -257,6 +406,7 @@
   function updateData(prompts, orphanSteps) {
     state.prompts = prompts || [];
     state.orphanSteps = orphanSteps || [];
+    _lastDataHash = computeDataHash(prompts, orphanSteps);
     
     renderList();
     updateStats();
@@ -1003,6 +1153,59 @@
     }
   }
 
+  function exportCurrentTitles() {
+    const now = new Date();
+    const timeText = now.toLocaleString('zh-CN');
+    const dateText = now.toISOString().slice(0, 10);
+    const { filteredPrompts, filteredOrphans } = filterDataByQuery(
+      state.prompts,
+      state.orphanSteps,
+      state.searchQuery
+    );
+
+    const lines = [
+      '# 当前标题导出',
+      '',
+      `- 导出时间：${timeText}`,
+      `- 标题组数：${filteredPrompts.length}`,
+      `- 孤立标题数：${filteredOrphans.length}`,
+      ''
+    ];
+
+    if (filteredPrompts.length === 0 && filteredOrphans.length === 0) {
+      lines.push('当前无可导出标题。');
+    }
+
+    filteredPrompts.forEach((prompt, index) => {
+      const promptTitle = String(prompt.title || prompt.content || `问题 ${index + 1}`).trim();
+      const titleSource = prompt.titleSource === 'ai' ? 'AI总结' : '原始';
+      lines.push(`## ${index + 1}. ${promptTitle}`);
+      lines.push(`- Prompt标题来源：${titleSource}`);
+      lines.push(`- 一级标题数量：${(prompt.children || []).length}`);
+      lines.push('');
+
+      (prompt.children || []).forEach((step, stepIndex) => {
+        const source = step.headingSource === 'ai' ? 'AI' : '规则';
+        lines.push(`${stepIndex + 1}. ${step.title}（来源:${source}）`);
+      });
+      lines.push('');
+    });
+
+    if (filteredOrphans.length > 0) {
+      lines.push('## 其他步骤');
+      lines.push('');
+      filteredOrphans.forEach((step, index) => {
+        const source = step.headingSource === 'ai' ? 'AI' : '规则';
+        lines.push(`${index + 1}. ${step.title}（来源:${source}）`);
+      });
+      lines.push('');
+    }
+
+    const fileName = `titles-export-${dateText}.md`;
+    downloadMarkdownFile(fileName, `${lines.join('\n').trim()}\n`);
+    showStatusMessage('标题导出完成');
+  }
+
   function setKnowledgeResult(text, status) {
     if (!elements.knowledgeOrganizeResult) return;
     elements.knowledgeOrganizeResult.textContent = text;
@@ -1030,13 +1233,22 @@
     if (elements.organizeKnowledgeBtn) {
       elements.organizeKnowledgeBtn.disabled = true;
     }
-    setKnowledgeResult('整理中...', '');
+    setKnowledgeResult('整理中，请耐心等待（最长约2分钟）...', '');
 
     try {
-      const knowledgePayload = await sendToContent({ type: 'GET_PAGE_KNOWLEDGE' });
-      const conversationText = (knowledgePayload?.conversationText || '').trim();
-      if (!conversationText) {
-        setKnowledgeResult('当前页面无可整理内容', 'error');
+      let knowledgePayload = await sendToContent({ type: 'GET_PAGE_KNOWLEDGE' });
+      let conversationText = (knowledgePayload?.conversationText || '').trim();
+
+      if (!conversationText || conversationText === '## 用户问题\n\n## AI 回答') {
+        setKnowledgeResult('正在重新扫描页面内容...', '');
+        await sendToContent({ type: 'REFRESH_STEPS' });
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        knowledgePayload = await sendToContent({ type: 'GET_PAGE_KNOWLEDGE' });
+        conversationText = (knowledgePayload?.conversationText || '').trim();
+      }
+
+      if (!conversationText || conversationText === '## 用户问题\n\n## AI 回答') {
+        setKnowledgeResult('当前页面无可整理内容（请确认页面已加载对话）', 'error');
         return;
       }
 
@@ -1050,7 +1262,7 @@
       const noteTitle = buildKnowledgeNoteTitle(knowledgePayload?.pageTitle || '');
       const files = buildKnowledgeFiles(noteTitle, structure, knowledgePayload);
       await exportKnowledgeFiles(noteTitle, files);
-      setKnowledgeResult(`整理完成，已生成 ${files.length} 个文件`, 'success');
+      setKnowledgeResult(`整理完成，已导出：${noteTitle}`, 'success');
       showStatusMessage('知识整理完成');
     } catch (error) {
       const message = error?.message || '整理失败';
@@ -1065,22 +1277,29 @@
 
   async function summarizeKnowledgeStructure({ apiUrl, apiKey, model, payload }) {
     const systemPrompt = [
-      '你是知识管理助手。请将对话整理为结构化 JSON，严禁返回 JSON 以外内容。',
-      '必须使用中文输出，除专有名词外不要使用英文句子。',
-      '内容必须严格依据输入对话，不得臆造背景。',
-      'JSON 结构必须是：',
+      '你是知识管理助手。将对话提炼为结构化 JSON，严禁返回 JSON 以外内容。',
+      '',
+      '【最重要的规则】',
+      '- 严禁复制粘贴原文！你必须用自己的话重新组织表达。',
+      '- 去除一切对话体表达（"你说"、"我觉得"、emoji、修辞手法、视频脚本标记等）。',
+      '- 有价值的知识点要尽可能完整保留其核心信息，篇幅不限，确保读者不需要回看原文。',
+      '- 无价值的内容（寒暄、重复、过渡语、口水话）直接丢弃。',
+      '- 相似/重复内容必须合并为一个知识点，不要逐条问答罗列。',
+      '- 如果用户标记了重点内容，必须完整保留在最相关分类的 items 中，字段 "is_highlight": true 标记。',
+      '',
+      '【输出格式】使用中文，仅输出合法 JSON（无 markdown 代码块标记）：',
       '{',
-      '  "overview": ["要点1","要点2"],',
+      '  "overview": ["全文核心要点1","要点2","要点3"],',
       '  "knowledge_categories": [',
       '    {',
-      '      "name": "分类名",',
-      '      "summary": "分类摘要",',
+      '      "name": "主题分类名",',
+      '      "summary": "一句话概括该分类",',
       '      "items": [',
       '        {',
       '          "title": "知识点标题",',
-      '          "content": "知识点内容",',
-      '          "source_prompt": "来自哪条问题，未知可留空",',
-      '          "tags": ["tag1","tag2"]',
+      '          "content": "用自己的话完整概括该知识点，确保信息不丢失",',
+      '          "source_prompt": "对应问题概要或留空",',
+      '          "tags": ["标签"]',
       '        }',
       '      ]',
       '    }',
@@ -1090,17 +1309,27 @@
       '      "id": "T1",',
       '      "title": "任务标题",',
       '      "status": "todo|doing|done|risk",',
-      '      "goal": "任务目标",',
-      '      "actions": ["执行动作1","执行动作2"],',
-      '      "acceptance": ["验收标准1"],',
-      '      "outputs": [',
-      '        {"name": "产出标题", "content": "产出内容"}',
-      '      ]',
+      '      "goal": "一句话目标",',
+      '      "actions": ["动作"],',
+      '      "acceptance": ["验收标准"],',
+      '      "outputs": [{"name": "产出名", "content": "一句话摘要"}]',
       '    }',
       '  ]',
       '}',
-      '要求：',
-      '1. 仅输出合法 JSON；2. 所有数组至少可为空数组；3. tasks 必须按可执行粒度拆分；4. 输出内容使用中文。'
+      '',
+      '【时序优先级】',
+      '对话内容按时间排列，越靠后的内容越新、越重要。',
+      '- 后半段对话中的观点、结论、方法论是整理的核心，必须详细保留。',
+      '- 前半段如果只是铺垫或已被后续内容覆盖/修正，可以大幅精简或合并。',
+      '- 如果前后内容有矛盾，以靠后的结论为准。',
+      '- overview 和 knowledge_categories 的排列顺序也应体现重要性：最核心的放最前面。',
+      '',
+      '【其他要求】',
+      '1. overview 控制在 3-6 条。',
+      '2. knowledge_categories 按主题归类，每类 3-8 个 items。',
+      '3. 优先保留高价值、可复用的知识，忽略寒暄、重复、过渡性内容。',
+      '4. 若无明确待办任务，tasks 为空数组。',
+      '5. 所有数组至少可为空数组。'
     ].join('\n');
 
     // 逐级降载重试，避免长上下文导致超时
@@ -1110,24 +1339,24 @@
           conversationLimit: 50000,
           promptLimit: 60
         }),
-        timeoutMs: 45000,
-        maxTokens: 1600
+        timeoutMs: 120000,
+        maxTokens: 4000
       },
       {
         context: buildKnowledgePromptContext(payload, {
           conversationLimit: 22000,
           promptLimit: 30
         }),
-        timeoutMs: 35000,
-        maxTokens: 1200
+        timeoutMs: 90000,
+        maxTokens: 3000
       },
       {
         context: buildKnowledgePromptContext(payload, {
           conversationLimit: 12000,
           promptLimit: 15
         }),
-        timeoutMs: 25000,
-        maxTokens: 900
+        timeoutMs: 60000,
+        maxTokens: 2000
       }
     ];
 
@@ -1565,19 +1794,36 @@
       }))
     }));
 
-    const compactConversation = String(payload?.conversationText || '').slice(0, conversationLimit);
-    return [
+    const fullText = String(payload?.conversationText || '');
+    let compactConversation;
+    if (fullText.length <= conversationLimit) {
+      compactConversation = fullText;
+    } else {
+      const headSize = Math.floor(conversationLimit * 0.3);
+      const tailSize = conversationLimit - headSize - 30;
+      compactConversation = fullText.slice(0, headSize)
+        + '\n\n... （中间部分已省略，以下为更重要的近期对话） ...\n\n'
+        + fullText.slice(-tailSize);
+    }
+
+    const highlights = (payload?.highlights || []).map(h => h.text).filter(Boolean);
+    const parts = [
       `页面标题：${payload?.pageTitle || ''}`,
       `页面地址：${payload?.pageUrl || ''}`,
       `采集时间：${payload?.capturedAt || ''}`,
       '输出语言：中文',
       '',
-      'Prompt 与步骤信息（节选）：',
+      'Prompt 与步骤信息（节选，越靠后越新）：',
       JSON.stringify(promptData, null, 2),
       '',
-      '完整对话文本（节选）：',
+      '完整对话文本（越靠后的内容越新、越重要）：',
       compactConversation
-    ].join('\n');
+    ];
+    if (highlights.length > 0) {
+      parts.push('', '【用户标记的重点内容（必须完整保留在整理结果中，放入最相关的分类下）】：');
+      highlights.forEach((text, idx) => parts.push(`重点${idx + 1}：${text}`));
+    }
+    return parts.join('\n');
   }
 
   function buildKnowledgeNoteTitle(pageTitle) {
@@ -1587,118 +1833,146 @@
   }
 
   function buildKnowledgeFiles(noteTitle, structure, payload) {
-    const files = [];
-    const baseTitle = sanitizeFileName(noteTitle);
+    const lines = [];
+    const allItemTitles = [];
+    const allCatNames = [];
+    const allTaskTitles = [];
+    const allTags = new Set();
 
-    const indexMd = [
-      '# 知识整理索引',
-      '',
-      `- 页面：${payload?.pageTitle || ''}`,
-      `- 链接：${payload?.pageUrl || ''}`,
-      `- 采集时间：${payload?.capturedAt || ''}`,
-      '',
-      '## 总览',
-      ...((structure.overview || []).map(item => `- ${item}`)),
-      '',
-      '## 目录',
-      '- [[tasks/index|任务总览]]',
-      ...((structure.knowledge_categories || []).map(cat => `- [[knowledge/${sanitizeFileName(cat.name)}/index|${cat.name}]]`)),
-      ''
-    ].join('\n');
-    files.push({ path: `${baseTitle}/index.md`, content: withKnowledgeFrontmatter(indexMd, structure.meta, `${noteTitle}-index`) });
+    (structure.knowledge_categories || []).forEach(cat => {
+      allCatNames.push(cat.name);
+      (cat.items || []).forEach(item => {
+        allItemTitles.push(item.title);
+        (item.tags || []).forEach(t => allTags.add(t));
+      });
+    });
+    (structure.tasks || []).forEach(task => {
+      allTaskTitles.push(`${task.id} ${task.title}`);
+    });
 
-    const taskIndexLines = ['# 任务总览', ''];
-    ['todo', 'doing', 'done', 'risk'].forEach((status) => {
-      const title = status === 'todo' ? '待办' : status === 'doing' ? '进行中' : status === 'done' ? '已完成' : '风险项';
-      const tasks = (structure.tasks || []).filter(task => task.status === status);
-      taskIndexLines.push(`## ${title}`);
-      if (!tasks.length) {
-        taskIndexLines.push('- 暂无');
-      } else {
-        tasks.forEach((task) => {
-          taskIndexLines.push(`- [[tasks/${sanitizeFileName(task.id)}-${sanitizeFileName(task.title)}/index|${task.id} ${task.title}]]`);
-        });
+    lines.push('# 知识整理', '');
+    lines.push(`- 页面：${payload?.pageTitle || ''}`);
+    lines.push(`- 链接：${payload?.pageUrl || ''}`);
+    lines.push(`- 采集时间：${payload?.capturedAt || ''}`);
+    if (allTags.size) {
+      lines.push(`- 关联主题：${[...allTags].map(t => `[[${t}]]`).join(' ')}`);
+    }
+    lines.push('');
+
+    lines.push('## 总览', '');
+    (structure.overview || []).forEach(item => lines.push(`- ${item}`));
+    lines.push('');
+
+    if (allCatNames.length || allTaskTitles.length) {
+      lines.push('## 导航', '');
+      if (allCatNames.length) {
+        lines.push('**知识分类**');
+        allCatNames.forEach(name => lines.push(`- [[#${name}|${name}]]`));
+        lines.push('');
       }
-      taskIndexLines.push('');
-    });
-    files.push({ path: `${baseTitle}/tasks/index.md`, content: withKnowledgeFrontmatter(taskIndexLines.join('\n'), structure.meta, `${noteTitle}-tasks`) });
+      if (allTaskTitles.length) {
+        lines.push('**任务**');
+        allTaskTitles.forEach(title => lines.push(`- [[#${title}|${title}]]`));
+        lines.push('');
+      }
+    }
 
-    (structure.tasks || []).forEach((task) => {
-      const taskFolder = `${baseTitle}/tasks/${sanitizeFileName(task.id)}-${sanitizeFileName(task.title)}`;
-      const taskMd = [
-        `# ${task.id} ${task.title}`,
-        '',
-        `- 状态：${task.status}`,
-        `- 目标：${task.goal || '未填写'}`,
-        '',
-        '## 执行动作',
-        ...(task.actions.length ? task.actions.map(x => `- ${x}`) : ['- 暂无']),
-        '',
-        '## 验收标准',
-        ...(task.acceptance.length ? task.acceptance.map(x => `- ${x}`) : ['- 暂无']),
-        '',
-        '## 产出索引',
-        ...(task.outputs.length
-          ? task.outputs.map((output, idx) => `- [[output-${idx + 1}-${sanitizeFileName(output.name)}|${output.name}]]`)
-          : ['- 暂无'])
-      ].join('\n');
-      files.push({ path: `${taskFolder}/index.md`, content: withKnowledgeFrontmatter(taskMd, structure.meta, `${task.id}-${task.title}`) });
-
-      task.outputs.forEach((output, idx) => {
-        const outputMd = [
-          `# ${output.name}`,
-          '',
-          output.content || '（无内容）',
-          ''
-        ].join('\n');
-        files.push({ path: `${taskFolder}/output-${idx + 1}-${sanitizeFileName(output.name)}.md`, content: withKnowledgeFrontmatter(outputMd, structure.meta, `${task.id}-${output.name}`) });
+    const statusLabels = { todo: '待办', doing: '进行中', done: '已完成', risk: '风险项' };
+    const allTasks = structure.tasks || [];
+    if (allTasks.length) {
+      lines.push('## 任务', '');
+      ['todo', 'doing', 'done', 'risk'].forEach((status) => {
+        const tasks = allTasks.filter(t => t.status === status);
+        if (!tasks.length) return;
+        lines.push(`### ${statusLabels[status]}`, '');
+        tasks.forEach((task) => {
+          lines.push(`#### ${task.id} ${task.title}`, '');
+          lines.push(`- 状态：${statusLabels[task.status] || task.status}`);
+          lines.push(`- 目标：${task.goal || '未填写'}`);
+          if (task.actions.length) {
+            lines.push('', '**执行动作**');
+            task.actions.forEach(x => lines.push(`- ${x}`));
+          }
+          if (task.acceptance.length) {
+            lines.push('', '**验收标准**');
+            task.acceptance.forEach(x => lines.push(`- ${x}`));
+          }
+          if (task.outputs.length) {
+            lines.push('', '**产出**');
+            task.outputs.forEach((output) => {
+              lines.push(`- [[${output.name}]]：${output.content || '（无内容）'}`);
+            });
+          }
+          lines.push('');
+        });
       });
-    });
+    }
 
-    (structure.knowledge_categories || []).forEach((cat) => {
-      const catFolder = `${baseTitle}/knowledge/${sanitizeFileName(cat.name)}`;
-      const catIndexMd = [
-        `# ${cat.name}`,
-        '',
-        cat.summary || '',
-        '',
-        '## 知识点',
-        ...(cat.items.length
-          ? cat.items.map((item, idx) => `- [[item-${idx + 1}-${sanitizeFileName(item.title)}|${item.title}]]`)
-          : ['- 暂无'])
-      ].join('\n');
-      files.push({ path: `${catFolder}/index.md`, content: withKnowledgeFrontmatter(catIndexMd, structure.meta, `${cat.name}-index`) });
-
-      cat.items.forEach((item, idx) => {
-        const contentLines = String(item.content || '')
-          .split('\n')
-          .map(line => line.trim())
-          .filter(Boolean);
-        const itemMd = [
-          `# ${item.title}`,
-          '',
-          '## 内容',
-          ...(contentLines.length ? contentLines : ['（无内容）']),
-          '',
-          item.source_prompt ? `> 来源问题：${item.source_prompt}` : '',
-          item.tags?.length ? `\n标签：${item.tags.map(t => `#${sanitizeFileName(t)}`).join(' ')}` : ''
-        ].join('\n').trim() + '\n';
-        files.push({ path: `${catFolder}/item-${idx + 1}-${sanitizeFileName(item.title)}.md`, content: withKnowledgeFrontmatter(itemMd, structure.meta, `${cat.name}-${item.title}`) });
+    const categories = structure.knowledge_categories || [];
+    if (categories.length) {
+      lines.push('## 知识点', '');
+      categories.forEach((cat) => {
+        lines.push(`### ${cat.name}`, '');
+        if (cat.summary) lines.push(cat.summary, '');
+        (cat.items || []).forEach((item) => {
+          const isHighlight = item.is_highlight;
+          if (isHighlight) {
+            lines.push(`#### 📌 ${item.title}`, '');
+            lines.push('> [!important] 重点记录');
+          } else {
+            lines.push(`#### ${item.title}`, '');
+          }
+          const contentLines = String(item.content || '')
+            .split('\n')
+            .map(l => l.trim())
+            .filter(Boolean);
+          if (contentLines.length) {
+            const prefix = isHighlight ? '> ' : '';
+            contentLines.forEach(l => lines.push(`${prefix}${l}`));
+          } else {
+            lines.push(isHighlight ? '> （无内容）' : '（无内容）');
+          }
+          if (item.source_prompt) lines.push('', `> 来源问题：${item.source_prompt}`);
+          if (item.tags?.length) {
+            lines.push('', `关联：${item.tags.map(t => `[[${t}]]`).join(' ')}`);
+          }
+          lines.push('');
+        });
       });
-    });
+    }
 
-    return files;
+    const highlights = (payload?.highlights || []).filter(h => h.text);
+    if (highlights.length) {
+      lines.push('## 📌 用户重点标记（原文）', '');
+      highlights.forEach((h, idx) => {
+        lines.push(`### 重点 ${idx + 1}`, '');
+        lines.push('> [!quote] 原文标记');
+        String(h.text).split('\n').forEach(l => lines.push(`> ${l}`));
+        lines.push('');
+      });
+    }
+
+    const content = withKnowledgeFrontmatter(lines.join('\n'), structure.meta, noteTitle, allTags);
+    return [{ path: `${sanitizeFileName(noteTitle)}.md`, content }];
   }
 
-  function withKnowledgeFrontmatter(markdown, meta, noteTitle) {
+  function withKnowledgeFrontmatter(markdown, meta, noteTitle, extraTags) {
     const sourceUrl = meta?.source || '';
     const capturedAt = meta?.captured_at || new Date().toISOString();
+    const tags = ['ai-knowledge', 'chat-summary'];
+    if (extraTags?.size) {
+      [...extraTags].forEach(t => {
+        const safe = sanitizeFileName(t);
+        if (safe && !tags.includes(safe)) tags.push(safe);
+      });
+    }
     return [
       '---',
-      `title: ${noteTitle}`,
-      `source: ${sourceUrl}`,
+      `title: "${noteTitle}"`,
+      `source: "${sourceUrl}"`,
       `captured_at: ${capturedAt}`,
-      'tags: [ai-knowledge, chat-summary]',
+      `tags: [${tags.join(', ')}]`,
+      `aliases: ["${noteTitle}"]`,
       '---',
       '',
       markdown || ''
@@ -1708,21 +1982,14 @@
   async function exportKnowledgeFiles(noteTitle, files) {
     const vault = (state.settings.obsidianVault || '').trim();
     const folder = (state.settings.obsidianFolder || 'AI知识整理').trim().replace(/^\/+|\/+$/g, '');
-    const rootDir = folder ? `${folder}/${sanitizeFileName(noteTitle)}` : sanitizeFileName(noteTitle);
+    const file = files[0];
+    if (!file) return;
 
-    for (const file of files) {
-      const filePath = `${rootDir}/${file.path.replace(`${sanitizeFileName(noteTitle)}/`, '')}`;
-      downloadMarkdownFile(filePath.replace(/\//g, '__'), file.content);
-    }
+    downloadMarkdownFile(sanitizeFileName(noteTitle) + '.md', file.content);
 
     if (!vault) return;
-
-    // 仅写入一个入口索引，避免连续弹起过多 Obsidian 窗口
-    const indexFile = files.find((file) => /\/index\.md$/.test(file.path)) || files[0];
-    if (!indexFile) return;
-    const relativePath = indexFile.path.replace(`${sanitizeFileName(noteTitle)}/`, '');
-    const fullPath = `${rootDir}/${relativePath}`;
-    const obsidianContent = indexFile.content.slice(0, 12000);
+    const fullPath = folder ? `${folder}/${sanitizeFileName(noteTitle)}` : sanitizeFileName(noteTitle);
+    const obsidianContent = file.content.slice(0, 12000);
     const uri = `obsidian://new?vault=${encodeURIComponent(vault)}&file=${encodeURIComponent(fullPath)}&content=${encodeURIComponent(obsidianContent)}`;
     await chrome.runtime.sendMessage({ type: 'OPEN_URL', url: uri });
   }

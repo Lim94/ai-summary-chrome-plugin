@@ -29,6 +29,28 @@ chrome.runtime.onInstalled.addListener((details) => {
   }).catch((error) => {
     console.error('[步骤导航器] 初始化设置失败:', error);
   });
+
+  chrome.contextMenus.create({
+    id: 'mark-as-highlight',
+    title: '📌 标记为重点',
+    contexts: ['selection']
+  });
+});
+
+chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId !== 'mark-as-highlight' || !info.selectionText || !tab?.id) return;
+  try {
+    await chrome.tabs.sendMessage(tab.id, {
+      type: 'ADD_HIGHLIGHT',
+      text: info.selectionText
+    });
+    chrome.runtime.sendMessage({
+      type: 'HIGHLIGHT_ADDED',
+      text: info.selectionText
+    }).catch(() => {});
+  } catch {
+    // content script 未就绪
+  }
 });
 
 // 点击扩展图标时打开 side panel
@@ -65,6 +87,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 
     case 'OPEN_URL':
       openExternalUrl(message.url, sendResponse);
+      return true;
+
+    case 'GET_CURRENT_TAB_URL':
+      getCurrentTabUrl(sendResponse);
       return true;
   }
 });
@@ -109,7 +135,7 @@ async function getCurrentTabSteps(sendResponse) {
 }
 
 /**
- * 发送消息到 content script
+ * 发送消息到 content script，失败时自动注入并重试
  */
 async function sendToContentScript(payload, sendResponse) {
   try {
@@ -120,8 +146,24 @@ async function sendToContentScript(payload, sendResponse) {
       return;
     }
 
-    const response = await chrome.tabs.sendMessage(tab.id, payload);
-    sendResponse(response);
+    try {
+      const response = await chrome.tabs.sendMessage(tab.id, payload);
+      sendResponse(response);
+    } catch (firstError) {
+      console.warn('[步骤导航器] 首次通信失败，尝试重新注入 content script:', firstError.message);
+      try {
+        await chrome.scripting.executeScript({
+          target: { tabId: tab.id },
+          files: ['content/step-detector.js', 'content/prompt-capture.js', 'content/content.js']
+        });
+        await new Promise(resolve => setTimeout(resolve, 800));
+        const retryResponse = await chrome.tabs.sendMessage(tab.id, payload);
+        sendResponse(retryResponse);
+      } catch (retryError) {
+        console.error('[步骤导航器] 重新注入后仍失败:', retryError.message);
+        sendResponse({ success: false, error: retryError.message });
+      }
+    }
   } catch (error) {
     console.error('[步骤导航器] 发送消息失败:', error);
     sendResponse({ success: false, error: error.message });
@@ -141,10 +183,18 @@ async function openExternalUrl(url, sendResponse) {
   }
 }
 
-// 监听标签页更新，在页面加载完成后通知 sidebar
+async function getCurrentTabUrl(sendResponse) {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    sendResponse({ url: tab?.url || '' });
+  } catch {
+    sendResponse({ url: '' });
+  }
+}
+
+// 监听标签页更新（URL 变化、加载完成等）
 chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
   if (changeInfo.status === 'complete') {
-    // 延迟通知，等待 content script 初始化
     setTimeout(() => {
       chrome.runtime.sendMessage({
         type: 'TAB_READY',
@@ -152,6 +202,13 @@ chrome.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
         url: tab.url
       }).catch(() => {});
     }, 500);
+  }
+  if (changeInfo.url) {
+    chrome.runtime.sendMessage({
+      type: 'TAB_URL_CHANGED',
+      tabId: tabId,
+      url: changeInfo.url
+    }).catch(() => {});
   }
 });
 
